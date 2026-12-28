@@ -9097,7 +9097,7 @@ function setClock(elapsed) {
 goBtn.onclick = () => { const e = clock === null ? 0 : null; setClock(e); send({ t: "clock", elapsed: e }); };
 
 /* ---------- réseau : liaison directe, et relais chiffré si elle ne passe pas ---------- */
-const TIMING = Object.assign({ relayAfter: 6000, directGiveUp: 15000, giveUp: 25000, retry: 5000 }, window.NET_TIMING);
+const TIMING = Object.assign({ relayAfter: 2500, directGiveUp: 15000, giveUp: 25000, retry: 5000 }, window.NET_TIMING);
 let conns = [], isHost = false, room = "", synced = false, net = null;
 const people = new Map(), hi = () => ({ t: "hi", id: meId, name: myName(), v: VERSION });
 const status = (text, cls = "") => { statusEl.textContent = text; statusEl.className = cls; };
