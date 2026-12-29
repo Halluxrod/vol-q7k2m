@@ -2899,7 +2899,7 @@ body.legend-open .mp-panel{right:352px}
             ready.set(path, URL.createObjectURL(await r.blob()));
         }
         function pump() {
-            while (running < 4) {
+            while (running < 10) {
                 const name = order.find(n => queued.get(n)?.length);
                 if (!name) return;
                 const list = queued.get(name), path = list.shift();
