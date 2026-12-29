@@ -2878,11 +2878,40 @@ body.legend-open .mp-panel{right:352px}
     };
     setCompositionWindowCollapsed(uiState.legendCollapsed !== false);
 
-    const standardMapLayer = L.imageOverlay(activeMapDefinition().image, bounds).addTo(map);
-    const topographicMapLayer = L.imageOverlay(
-        activeMapDefinition().terrainOverlay,
-        bounds
-    );
+    // Fonds de carte en tuiles : image exacte du jeu jusqu'au zoom 0, puis version affinée ×2 et ×4.
+    // Seules les tuiles visibles sont chargées ; un aperçu léger reste dessous pendant le chargement.
+    const TILE_HIDPI = (window.devicePixelRatio || 1) > 1 ? 1 : 0;
+    const MapTiles = L.TileLayer.extend({
+        initialize(url, maxNative, zIndex) {
+            L.TileLayer.prototype.initialize.call(this, url || "", {
+                bounds, noWrap: true, minZoom: -3, maxZoom: 6, zIndex,
+                tileSize: 1024 >> TILE_HIDPI, zoomOffset: TILE_HIDPI,
+                minNativeZoom: -2 - TILE_HIDPI, maxNativeZoom: maxNative - TILE_HIDPI,
+                keepBuffer: 1, className: "map-tile"
+            });
+        },
+        _tilePath(z, x, y) {
+            const name = String(this._url).split("?")[0].split("/").pop().replace(/\.\w+$/, "");
+            return assetUrl(`maps/${name}/${z}/${x}_${y}.webp`);
+        },
+        getTileUrl(c) {
+            const z = this._getZoomForUrl();
+            return this._tilePath(z, c.x, c.y + 2 ** (z + 2));
+        },
+        _showPreview() {
+            if (!this._map || !this._url) return;
+            if (!this._map.getPane("mapPreview")) this._map.createPane("mapPreview").style.zIndex = 150 ;
+            const url = this._tilePath(-2, 0, 0);
+            if (!this._preview) this._preview = L.imageOverlay(url, bounds, { pane: "mapPreview", interactive: false, zIndex: this.options.zIndex });
+            else if (this._preview._url !== url) this._preview.setUrl(url);
+            this._preview.addTo(this._map);
+        },
+        onAdd(m) { L.TileLayer.prototype.onAdd.call(this, m); this._showPreview(); },
+        onRemove(m) { this._preview?.remove(); L.TileLayer.prototype.onRemove.call(this, m); },
+        setUrl(url, noRedraw) { L.TileLayer.prototype.setUrl.call(this, url, noRedraw); this._showPreview(); return this; }
+    });
+    const standardMapLayer = new MapTiles(activeMapDefinition().image, 2, 1).addTo(map);
+    const topographicMapLayer = new MapTiles(activeMapDefinition().terrainOverlay, 0, 2);
     map.fitBounds(bounds);
 
     let terrainReadoutReady = false;
