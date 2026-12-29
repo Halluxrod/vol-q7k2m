@@ -2879,20 +2879,67 @@ body.legend-open .mp-panel{right:352px}
     setCompositionWindowCollapsed(uiState.legendCollapsed !== false);
 
     // Fonds de carte en tuiles : image exacte du jeu jusqu'au zoom 0, puis version affinée ×2 et ×4.
-    // Seules les tuiles visibles sont chargées ; un aperçu léger reste dessous pendant le chargement.
+    // Les tuiles visibles passent en premier, puis TileStore charge tout le reste en arrière-plan.
     const TILE_HIDPI = (window.devicePixelRatio || 1) > 1 ? 1 : 0;
+    const tileSetName = url => String(url).split("?")[0].split("/").pop().replace(/\.\w+$/, "");
+    const TileStore = (() => {
+        const VERSION = "cartes-861d9914df";          // change dès que les images changent
+        const ready = new Map(), done = new Set(), queued = new Map();   // chemin -> image en mémoire ; cartes finies ; cartes en attente
+        const phone = matchMedia("(pointer: coarse)").matches || !!navigator.connection?.saveData;
+        let cache = null, running = 0, started = false, order = [];
+        const paths = (name, max) => { const out = []; for (let z = -2; z <= max; z++) for (let n = 2 ** (z + 2), y = 0; y < n; y++) for (let x = 0; x < n; x++) out.push(`maps/${name}/${z}/${x}_${y}.webp`); return out; };
+        async function load(path) {
+            if (ready.has(path)) return;
+            let r = await cache?.match(path).catch(() => null);
+            if (!r) {
+                r = await nativeFetch(assetUrl(path), { priority: "low" });
+                if (!r.ok) throw new Error(path);
+                if (cache) await cache.put(path, r.clone()).catch(() => { cache = null; });   // stockage plein : on continue sans
+            }
+            ready.set(path, URL.createObjectURL(await r.blob()));
+        }
+        function pump() {
+            while (running < 4) {
+                const name = order.find(n => queued.get(n)?.length);
+                if (!name) return;
+                const list = queued.get(name), path = list.shift();
+                running++;
+                load(path).then(() => 0, () => { if (!list.retried) { list.retried = true; list.push(path); } })
+                    .then(() => { running--; if (!list.length) done.add(name); pump(); });
+            }
+        }
+        // la carte affichée d'abord (et son relief), puis les autres sur ordinateur
+        function focus() {
+            const defs = Object.values(MAP_DEFINITIONS), now = activeMapDefinition(), all = [now, ...(phone ? [] : defs.filter(d => d !== now))];
+            order = [...new Set([...all.map(d => [d.image, 2]), ...all.filter(d => d.terrainOverlay).map(d => [d.terrainOverlay, 0])].map(([u, max]) => {
+                const n = tileSetName(u); if (!queued.has(n)) queued.set(n, paths(n, max)); return n;
+            }))];
+            if (started) pump();
+        }
+        async function start() {
+            if (started) return;
+            try {
+                cache = await caches.open(VERSION);
+                for (const k of await caches.keys()) if (k.startsWith("cartes-") && k !== VERSION) caches.delete(k);
+            } catch { cache = null; }
+            started = true; focus();
+        }
+        return { url: path => ready.get(path) || assetUrl(path), focus, start, ready, state: () => ({ prêtes: ready.size, restantes: order.reduce((n, k) => n + (queued.get(k)?.length || 0), running) }) };
+    })();
+    window.TileStore = TileStore;
+    // laisse d'abord s'ouvrir la page et la liaison à deux
+    addEventListener("load", () => setTimeout(TileStore.start, 3000));
     const MapTiles = L.TileLayer.extend({
         initialize(url, maxNative, zIndex) {
             L.TileLayer.prototype.initialize.call(this, url || "", {
                 bounds, noWrap: true, minZoom: -3, maxZoom: 6, zIndex,
                 tileSize: 1024 >> TILE_HIDPI, zoomOffset: TILE_HIDPI,
                 minNativeZoom: -2 - TILE_HIDPI, maxNativeZoom: maxNative - TILE_HIDPI,
-                keepBuffer: 1, className: "map-tile"
+                keepBuffer: 3, className: "map-tile"
             });
         },
         _tilePath(z, x, y) {
-            const name = String(this._url).split("?")[0].split("/").pop().replace(/\.\w+$/, "");
-            return assetUrl(`maps/${name}/${z}/${x}_${y}.webp`);
+            return TileStore.url(`maps/${tileSetName(this._url)}/${z}/${x}_${y}.webp`);
         },
         getTileUrl(c) {
             const z = this._getZoomForUrl();
@@ -2908,7 +2955,7 @@ body.legend-open .mp-panel{right:352px}
         },
         onAdd(m) { L.TileLayer.prototype.onAdd.call(this, m); this._showPreview(); },
         onRemove(m) { this._preview?.remove(); L.TileLayer.prototype.onRemove.call(this, m); },
-        setUrl(url, noRedraw) { L.TileLayer.prototype.setUrl.call(this, url, noRedraw); this._showPreview(); return this; }
+        setUrl(url, noRedraw) { L.TileLayer.prototype.setUrl.call(this, url, noRedraw); this._showPreview(); TileStore.focus(); return this; }
     });
     const standardMapLayer = new MapTiles(activeMapDefinition().image, 2, 1).addTo(map);
     const topographicMapLayer = new MapTiles(activeMapDefinition().terrainOverlay, 0, 2);
